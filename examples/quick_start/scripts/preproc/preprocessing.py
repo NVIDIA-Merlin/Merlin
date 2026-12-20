@@ -20,15 +20,22 @@ def filter_by_freq(df_to_filter, df_for_stats, column, min_freq=None, max_freq=N
     # Frequencies of each value in the column.
     freq = df_for_stats[column].value_counts()
 
+    if min_freq is None and max_freq is None:
+        return df_to_filter
+    cond = None
     if min_freq is not None:
         cond = freq >= min_freq
-    elif max_freq is not None:
-        cond = freq <= max_freq
-    elif min_freq is not None and max_freq is not None:
-        cond = min_freq >= freq <= max_freq
+    if max_freq is not None:
+        cond = freq <= max_freq if cond is None else cond & (freq <= max_freq)
 
-    # Select frequent values. Value is in the index.
-    frequent_values = freq[cond].reset_index()["index"].to_frame(column)
+    # Select frequent values. Value is in the index. The name reset_index() gives the
+    # value column depends on the library version ("index" or the column name), so it
+    # is taken by position.
+    frequent_values = freq[cond].reset_index()
+    value_column = frequent_values.columns[0]
+    frequent_values = frequent_values[[value_column]].rename(
+        columns={value_column: column}
+    )
     # Return only rows with value frequency above threshold.
     return df_to_filter.merge(frequent_values, on=column, how="inner")
 
@@ -151,10 +158,12 @@ class PreprocessingRunner:
                 # Converts dask_cudf to cudf DataFrame to split data
                 df = df.compute()
             df = df.sample(frac=1.0).reset_index(drop=True)
-            split_index = int(len(df) * args.random_split_eval_perc)
+            # Count the eval rows and slice from the end, so that a split that rounds
+            # down to zero eval rows keeps every row in train.
+            num_train = len(df) - int(len(df) * args.random_split_eval_perc)
 
-            train_df = df[:-split_index]
-            eval_df = df[-split_index:]
+            train_df = df[:num_train]
+            eval_df = df[num_train:]
 
             if self.gpu:
                 train_df = self.df_lib.from_cudf(train_df, args.output_num_partitions)
